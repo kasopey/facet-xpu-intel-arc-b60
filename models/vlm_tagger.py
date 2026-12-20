@@ -215,7 +215,7 @@ Tags:"""
         self.model = model_cls.from_pretrained(
             model_path,
             dtype=torch_dtype,
-            device_map="auto",
+            device_map=({"": "xpu:0"} if str(self.device).startswith("xpu") else "auto"),
             trust_remote_code=True,
         )
 
