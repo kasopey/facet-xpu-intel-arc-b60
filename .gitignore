@@ -137,3 +137,6 @@ test-results/
 client/e2e/.work/
 client/test-results/
 client/playwright-report/
+
+# local Facet data (database, backups)
+/data/
