@@ -1,0 +1,98 @@
+# Facet on Intel XPU (Arc B60 via WSL2). Based on the verified image that already has
+# Intel NEO + Level Zero loader 1.34.0 + PyTorch 2.15.0+xpu in /opt/torch-xpu.
+# Build:  docker build -f Dockerfile.xpu -t facet-xpu .
+ARG BASE_IMAGE=intel-xpu-test:torch-xpu
+
+# ---- Stage 1: Build Angular client (unchanged from the main Dockerfile) ----
+FROM node:24.22.3-alpine AS client-build
+WORKDIR /app/client
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY client/ ./
+RUN npx ng build
+
+# ---- Stage 2: Python runtime on the XPU base ----
+FROM ${BASE_IMAGE}
+
+# default = also install the restricted (non-commercial) lock: insightface, pyiqa.
+# commercial = skip it (useful to isolate build problems).
+ARG FACET_LICENSING=default
+ARG EXIFTOOL_VERSION=13.55
+ARG EXIFTOOL_SHA256=5c9d422ad128fab728aacc5cc0aa77095d14cde74931389dd961d3d720e6b316
+
+WORKDIR /app
+
+# torch lives in a venv: make its python/pip the default ones.
+ENV PATH=/opt/torch-xpu/bin:${PATH}
+
+# base image: libze-dev 1.28.2 breaks apt (needs libze1 = 1.28.2); loader was upgraded by hand to 1.34.0
+RUN dpkg -r libze-dev && apt-mark hold libze1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    perl \
+    libgl1 \
+    libglib2.0-0 \
+    gosu \
+    && rm -rf /var/lib/apt/lists/*
+
+ADD --checksum=sha256:${EXIFTOOL_SHA256} \
+    https://github.com/exiftool/exiftool/archive/refs/tags/${EXIFTOOL_VERSION}.tar.gz /tmp/exiftool.tar.gz
+RUN mkdir -p /opt/exiftool \
+    && tar -xzf /tmp/exiftool.tar.gz -C /opt/exiftool --strip-components=1 \
+       "exiftool-${EXIFTOOL_VERSION}/exiftool" "exiftool-${EXIFTOOL_VERSION}/lib" \
+    && ln -s /opt/exiftool/exiftool /usr/local/bin/exiftool \
+    && rm -f /tmp/exiftool.tar.gz
+
+COPY requirements.lock.txt requirements.restricted.lock.txt ./
+
+# Freeze everything the base already has and use it as constraints: pip must keep
+# torch 2.15.0+xpu (and its Intel runtime wheels) as they are, or fail loudly.
+RUN pip freeze --all | grep -iE '^(torch|pytorch-triton-xpu|intel-|dpcpp-|onemkl-|onednn|tcmlib|umf|mkl|impi-rt)' > /tmp/base-constraints.txt \
+    && pip install --no-cache-dir -c /tmp/base-constraints.txt -r requirements.lock.txt
+RUN if [ "$(printf %s "$FACET_LICENSING" | tr '[:upper:]' '[:lower:]')" != "commercial" ]; then \
+        pip install --no-cache-dir -c /tmp/base-constraints.txt -r requirements.restricted.lock.txt ; \
+    fi
+
+# Guard: the XPU torch from the base must have survived the installs above.
+RUN python -c 'import torch; assert "xpu" in torch.__version__, torch.__version__; print("torch OK:", torch.__version__)'
+
+COPY --from=client-build /app/client/dist/client/browser client/dist/client/browser
+
+COPY api/ api/
+COPY analyzers/ analyzers/
+COPY comparison/ comparison/
+COPY config/ config/
+COPY db/ db/
+COPY exiftool/ exiftool/
+COPY faces/ faces/
+COPY i18n/ i18n/
+COPY models/ models/
+COPY optimization/ optimization/
+COPY processing/ processing/
+COPY utils/ utils/
+COPY plugins/ plugins/
+COPY storage/ storage/
+COPY sync/ sync/
+COPY validation/ validation/
+COPY facet.py cli_args.py config_resolve.py int_affinity.py licensing.py metric_columns.py tag_query.py score_presence.py database.py viewer.py tag_existing.py validate_db.py calibrate.py diagnostics.py ./
+COPY pyproject.toml ./
+
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN if getent passwd 1000 >/dev/null; then userdel --remove "$(getent passwd 1000 | cut -d: -f1)"; fi \
+    && if getent group 1000 >/dev/null; then groupdel "$(getent group 1000 | cut -d: -f1)"; fi \
+    && groupadd --gid 1000 facet \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash facet \
+    && mkdir -p /app/data \
+    && chown -R facet:facet /app \
+    && sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh
+
+ENV HOME=/home/facet
+ENV FACET_LICENSING_MODE=${FACET_LICENSING}
+ARG FACET_BUILD=
+ENV FACET_BUILD=${FACET_BUILD}
+
+EXPOSE 5000
+
+ENTRYPOINT ["docker-entrypoint.sh"]
+CMD ["python", "viewer.py", "--production"]

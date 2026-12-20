@@ -1,5 +1,7 @@
 services:
   facet:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # Pulls the published CPU image by default. `docker compose build` (or
     # `up --build`) still builds from source using the Dockerfile below —
     # handy for local hacking.

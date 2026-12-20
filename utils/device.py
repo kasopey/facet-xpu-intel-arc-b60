@@ -129,7 +129,7 @@ def preload_cuda_runtime_libraries(search_roots: list[str] | None = None) -> lis
 
 
 _DEVICE_ENV = "FACET_DEVICE"
-_VALID_DEVICES = {"auto", "cpu", "cuda", "mps"}
+_VALID_DEVICES = {"auto", "cpu", "cuda", "mps", "xpu"}
 
 
 def detect_c_compiler() -> str | None:
@@ -439,6 +439,8 @@ def get_device() -> str:
         return "cuda"
     if is_device_available("mps", torch_module=torch):
         return "mps"
+    if is_device_available("xpu", torch_module=torch):
+        return "xpu"
     return "cpu"
 
 
@@ -463,6 +465,13 @@ def is_device_available(device: str, *, torch_module: Any | None = None) -> bool
             return bool(available()) if callable(available) else False
         except Exception:
             return False
+    if device_type == "xpu":
+        xpu = getattr(torch_module, "xpu", None)
+        available = getattr(xpu, "is_available", None)
+        try:
+            return bool(available()) if callable(available) else False
+        except Exception:
+            return False
     return False
 
 
@@ -482,6 +491,8 @@ def clear_device_cache(device: str | None = None) -> None:
         empty_cache = getattr(torch.cuda, "empty_cache", None)
     elif device_type == "mps" and is_device_available("mps", torch_module=torch):
         empty_cache = getattr(getattr(torch, "mps", None), "empty_cache", None)
+    elif device_type == "xpu" and is_device_available("xpu", torch_module=torch):
+        empty_cache = getattr(getattr(torch, "xpu", None), "empty_cache", None)
     else:
         empty_cache = None
     if callable(empty_cache):
@@ -499,6 +510,8 @@ def synchronize_device(device: str | None = None) -> None:
         synchronize = getattr(torch.cuda, "synchronize", None)
     elif device_type == "mps" and is_device_available("mps", torch_module=torch):
         synchronize = getattr(getattr(torch, "mps", None), "synchronize", None)
+    elif device_type == "xpu" and is_device_available("xpu", torch_module=torch):
+        synchronize = getattr(getattr(torch, "xpu", None), "synchronize", None)
     else:
         synchronize = None
     if callable(synchronize):

@@ -1,0 +1,14 @@
+services:
+  facet:
+    image: facet-xpu
+    build:
+      context: .
+      dockerfile: Dockerfile.xpu
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro
+      - /usr/lib/wsl/drivers:/usr/lib/wsl/drivers:ro
+    environment:
+      - FACET_DEVICE=xpu
+      - LD_LIBRARY_PATH=/usr/lib/wsl/lib:/usr/lib/wsl/drivers/iigd_dch_d.inf_amd64_eebe517ae5149ae4:/usr/lib/x86_64-linux-gnu
